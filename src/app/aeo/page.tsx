@@ -22,6 +22,7 @@ import {
   Save,
   RefreshCw,
   Cpu,
+  Lightbulb,
 } from 'lucide-react';
 import {
   AEO_ENGINE_LIST,
@@ -33,6 +34,8 @@ import {
   AeoModelOverrides,
   AeoProject,
   AeoPrompt,
+  AeoRecommendationItem,
+  AeoRecommendationPlan,
   AeoResult,
   AeoRun,
   AeoSummaryMetrics,
@@ -40,8 +43,9 @@ import {
 import AeoProjectModal from '@/components/aeo/AeoProjectModal';
 import AeoResultModal from '@/components/aeo/AeoResultModal';
 import AeoSetupBanner from '@/components/aeo/AeoSetupBanner';
+import AeoTrendChart from '@/components/aeo/AeoTrendChart';
 
-type TabId = 'overview' | 'prompts' | 'gaps' | 'citations' | 'settings';
+type TabId = 'overview' | 'prompts' | 'gaps' | 'citations' | 'recommendations' | 'settings';
 
 export default function AeoPage() {
   const [setupRequired, setSetupRequired] = useState(false);
@@ -74,6 +78,7 @@ export default function AeoPage() {
   const [newPromptTopic, setNewPromptTopic] = useState('General');
   const [addingPrompt, setAddingPrompt] = useState(false);
   const [generatingPrompts, setGeneratingPrompts] = useState(false);
+  const [generatingRecs, setGeneratingRecs] = useState(false);
 
   // Result modal
   const [inspectedResult, setInspectedResult] = useState<AeoResult | null>(null);
@@ -376,6 +381,44 @@ export default function AeoPage() {
       setError(err instanceof Error ? err.message : 'Ошибка генерации промптов');
     } finally {
       setGeneratingPrompts(false);
+    }
+  };
+
+  const handleGenerateRecommendations = async () => {
+    if (!project || !activeRun) return;
+    setGeneratingRecs(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/aeo/recommendations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          runId: activeRun.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Ошибка генерации советов');
+      const plan = data.recommendations as AeoRecommendationPlan;
+      setMetrics((prev) => (prev ? { ...prev, aiRecommendations: plan } : prev));
+      setRuns((prev) =>
+        prev.map((r) =>
+          r.id === activeRun.id
+            ? {
+                ...r,
+                summary_metrics: {
+                  ...(r.summary_metrics || {}),
+                  aiRecommendations: plan,
+                },
+              }
+            : r
+        )
+      );
+      showToast('AI-план по улучшению AEO сгенерирован и сохранён');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка генерации советов');
+    } finally {
+      setGeneratingRecs(false);
     }
   };
 
@@ -711,6 +754,11 @@ export default function AeoPage() {
                     label: `Источники (${metrics?.topDomains.length || 0})`,
                     icon: Globe,
                   },
+                  {
+                    id: 'recommendations',
+                    label: 'Советы и план (AI)',
+                    icon: Lightbulb,
+                  },
                   { id: 'settings', label: 'Настройки', icon: Settings },
                 ] as { id: TabId; label: string; icon: React.ElementType }[]
               ).map((tab) => {
@@ -867,6 +915,13 @@ export default function AeoPage() {
                             </div>
                           </div>
                         </div>
+
+                        {/* Daily Visibility Trend Chart */}
+                        <AeoTrendChart
+                          runs={runs}
+                          activeRunId={activeRun?.id}
+                          onSelectRun={(runId) => loadDashboard(project.id, runId)}
+                        />
 
                         {/* Competitor Leaderboard + Engine Breakdown */}
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1421,6 +1476,165 @@ export default function AeoPage() {
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4.5: RECOMMENDATIONS (AI ACTION PLAN) */}
+                {activeTab === 'recommendations' && (
+                  <div className="space-y-6">
+                    <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                      <div>
+                        <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                          <Lightbulb className="h-4 w-4 text-amber-500" />
+                          Персональный план по росту AEO-видимости
+                        </h2>
+                        <p className="text-xs text-zinc-500 mt-1">
+                          Анализирует твои Prompt Gaps, просадки по нейронкам и топ цитируемых сайтов (Citation Radar), чтобы дать конкретные действия.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleGenerateRecommendations}
+                        disabled={
+                          generatingRecs ||
+                          !activeRun ||
+                          !metrics ||
+                          metrics.successfulChecks === 0
+                        }
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 shadow-sm cursor-pointer flex-shrink-0"
+                      >
+                        {generatingRecs ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Анализируем прогон...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {metrics?.aiRecommendations
+                              ? 'Обновить AI-план'
+                              : 'Сгенерировать AI-план'}
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {!metrics || metrics.successfulChecks === 0 ? (
+                      <div className="rounded-2xl border border-zinc-200/80 bg-white p-10 text-center text-xs text-zinc-400">
+                        Сначала выполни успешный прогон проверок, чтобы получить рекомендации.
+                      </div>
+                    ) : !metrics.aiRecommendations ? (
+                      <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-10 text-center space-y-3">
+                        <p className="text-sm font-bold text-zinc-800">
+                          Готово к анализу ({metrics.successfulChecks} ответов,{' '}
+                          {metrics.promptGaps.length} Prompt Gaps,{' '}
+                          {metrics.topDomains.length} доменов)
+                        </p>
+                        <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                          Нажми «Сгенерировать AI-план» — нейронка разберёт, какие статьи написать на сайт, на какие конкретные внешние площадки попасть и почему конкуренты сейчас выше.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-6">
+                        {metrics.aiRecommendations.executiveSummary && (
+                          <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-5 space-y-1.5">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+                              Главный вывод по прогону
+                            </div>
+                            <p className="text-sm text-zinc-800 leading-relaxed">
+                              {metrics.aiRecommendations.executiveSummary}
+                            </p>
+                          </div>
+                        )}
+
+                        {(
+                          [
+                            {
+                              title: '⚡ Быстрые победы (Quick Wins)',
+                              items: metrics.aiRecommendations.quickWins,
+                            },
+                            {
+                              title: '📝 Что опубликовать на своём сайте (Content Plan)',
+                              items: metrics.aiRecommendations.contentPlan,
+                            },
+                            {
+                              title: '🌐 Внешние площадки и PR (Outreach по Citation Radar)',
+                              items: metrics.aiRecommendations.outreachTargets,
+                            },
+                          ] as { title: string; items: AeoRecommendationItem[] }[]
+                        ).map(
+                          (section) =>
+                            section.items &&
+                            section.items.length > 0 && (
+                              <div
+                                key={section.title}
+                                className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs space-y-3.5"
+                              >
+                                <h3 className="text-sm font-bold text-zinc-900">
+                                  {section.title}
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                  {section.items.map((item, idx) => (
+                                    <div
+                                      key={`${item.title}-${idx}`}
+                                      className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-4 space-y-2"
+                                    >
+                                      <div className="flex items-start justify-between gap-2">
+                                        <h4 className="text-xs font-bold text-zinc-900 leading-snug">
+                                          {item.title}
+                                        </h4>
+                                        <span
+                                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase flex-shrink-0 ${
+                                            item.priority === 'high'
+                                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                              : item.priority === 'medium'
+                                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                              : 'bg-zinc-100 text-zinc-600'
+                                          }`}
+                                        >
+                                          {item.priority}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-zinc-500 leading-relaxed">
+                                        <strong className="text-zinc-700">Почему:</strong>{' '}
+                                        {item.why}
+                                      </p>
+                                      <p className="text-xs text-zinc-800 leading-relaxed">
+                                        <strong className="text-indigo-700">Что делать:</strong>{' '}
+                                        {item.action}
+                                      </p>
+                                      {item.targetDomains && item.targetDomains.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 pt-1">
+                                          {item.targetDomains.map((dom) => (
+                                            <span
+                                              key={dom}
+                                              className="rounded bg-white border border-zinc-200 px-1.5 py-0.5 text-[10px] font-mono text-indigo-600"
+                                            >
+                                              {dom}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                      {item.targetPrompts && item.targetPrompts.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 pt-1">
+                                          {item.targetPrompts.slice(0, 3).map((tp) => (
+                                            <span
+                                              key={tp}
+                                              className="rounded bg-zinc-200/60 px-1.5 py-0.5 text-[10px] text-zinc-600"
+                                            >
+                                              {tp}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                        )}
                       </div>
                     )}
                   </div>

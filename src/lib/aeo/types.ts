@@ -188,6 +188,24 @@ export interface AeoPromptGap {
   topCitations: AeoCitation[];
 }
 
+export interface AeoRecommendationItem {
+  title: string;
+  priority: 'high' | 'medium' | 'low';
+  category: 'content' | 'citations' | 'comparison' | 'technical';
+  why: string;
+  action: string;
+  targetPrompts?: string[];
+  targetDomains?: string[];
+}
+
+export interface AeoRecommendationPlan {
+  generatedAt: string;
+  executiveSummary: string;
+  quickWins: AeoRecommendationItem[];
+  contentPlan: AeoRecommendationItem[];
+  outreachTargets: AeoRecommendationItem[];
+}
+
 export interface AeoSummaryMetrics {
   totalChecks: number;
   successfulChecks: number;
@@ -203,6 +221,7 @@ export interface AeoSummaryMetrics {
   topDomains: AeoDomainCitationStat[];
   promptGaps: AeoPromptGap[];
   discoveredBrands: { name: string; count: number }[];
+  aiRecommendations?: AeoRecommendationPlan;
 }
 
 export interface AeoRun {

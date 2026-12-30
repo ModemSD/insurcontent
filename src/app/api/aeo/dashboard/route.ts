@@ -51,6 +51,9 @@ export async function GET(req: NextRequest) {
   }
 
   const metrics = activeRun ? computeAeoMetrics(project, results, prompts) : null;
+  if (metrics && activeRun?.summary_metrics?.aiRecommendations) {
+    metrics.aiRecommendations = activeRun.summary_metrics.aiRecommendations;
+  }
 
   return NextResponse.json({
     project,
