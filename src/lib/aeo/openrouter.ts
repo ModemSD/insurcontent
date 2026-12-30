@@ -8,7 +8,50 @@ import {
 } from './types';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const EVALUATOR_MODEL = 'openai/gpt-6-luna-pro';
+// Separate model bucket from ChatGPT default (gpt-6-luna-pro) to avoid competing for the same 20 RPM limit
+const EVALUATOR_MODEL = 'openai/gpt-5.6-luna';
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchOpenRouterWithRetry(
+  apiKey: string,
+  title: string,
+  payload: Record<string, unknown>,
+  maxAttempts = 3
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://contentzavod.local',
+        'X-Title': title,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok || (res.status !== 429 && res.status < 500)) {
+      return res;
+    }
+
+    lastRes = res;
+    if (attempt < maxAttempts) {
+      const retryAfterSec = Number(res.headers.get('retry-after') || 0);
+      const backoffMs =
+        retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 20000)
+          : attempt === 1
+          ? 4000
+          : 10000;
+      await sleep(backoffMs);
+    }
+  }
+  return lastRes!;
+}
 
 function getOpenRouterApiKey(): string {
   const key = process.env.OPENROUTER_API_KEY?.trim();
@@ -174,16 +217,12 @@ export async function queryAnswerEngine(
     };
   }
 
-  const res = await fetch(OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://contentzavod.local',
-      'X-Title': 'ContentZavod AEO Tracker',
-    },
-    body: JSON.stringify(payload),
-  });
+  const res = await fetchOpenRouterWithRetry(
+    apiKey,
+    'ContentZavod AEO Tracker',
+    payload,
+    3
+  );
 
   const latencyMs = Date.now() - startedAt;
 
@@ -298,15 +337,10 @@ Rules:
   let evalCostUsd = 0;
 
   try {
-    const res = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://contentzavod.local',
-        'X-Title': 'ContentZavod AEO Evaluator',
-      },
-      body: JSON.stringify({
+    const res = await fetchOpenRouterWithRetry(
+      apiKey,
+      'ContentZavod AEO Evaluator',
+      {
         model: EVALUATOR_MODEL,
         messages: [
           { role: 'system', content: systemPrompt },
@@ -314,8 +348,9 @@ Rules:
         ],
         temperature: 0,
         response_format: { type: 'json_object' },
-      }),
-    });
+      },
+      3
+    );
 
     if (!res.ok) {
       throw new Error(`Evaluator HTTP ${res.status}`);

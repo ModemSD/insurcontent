@@ -306,8 +306,8 @@ export default function AeoPage() {
 
       setRunProgress({ done: 0, total: jobs.length });
 
-      // 2. Execute in fast parallel batches of 9 (avoids Vercel timeouts & gives live progress)
-      const BATCH_SIZE = 9;
+      // 2. Execute in batches of 4 (1 prompt across engines -> stays under 20 RPM new-account limit & updates progress every ~10s)
+      const BATCH_SIZE = 4;
       let done = 0;
       for (let i = 0; i < jobs.length; i += BATCH_SIZE) {
         const chunk = jobs.slice(i, i + BATCH_SIZE);
@@ -363,6 +363,74 @@ export default function AeoPage() {
         .filter((line) => line.length > 0),
     [newPromptText]
   );
+
+  const handleRetryFailed = async () => {
+    if (!project || !activeRun) return;
+    const failedResults = results.filter((r) => Boolean(r.error));
+    if (failedResults.length === 0) return;
+
+    setRunningCheck(true);
+    setRunProgress({ done: 0, total: failedResults.length });
+    setError(null);
+
+    try {
+      const jobs = failedResults.map((r) => ({
+        promptId: r.prompt_id,
+        promptText: r.prompt_text,
+        engineId: r.engine_id,
+        existingResultId: r.id,
+      }));
+
+      // Smaller batch (3) when retrying rate-limited checks
+      const BATCH_SIZE = 3;
+      let done = 0;
+      for (let i = 0; i < jobs.length; i += BATCH_SIZE) {
+        const chunk = jobs.slice(i, i + BATCH_SIZE);
+        const batchRes = await fetch('/api/aeo/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'batch',
+            projectId: project.id,
+            runId: activeRun.id,
+            jobs: chunk,
+            modelOverrides: engineModels,
+          }),
+        });
+        const batchData = await batchRes.json();
+        if (!batchRes.ok) {
+          throw new Error(batchData.error || 'Ошибка повтора батча');
+        }
+        done += batchData.completedInBatch || chunk.length;
+        setRunProgress({
+          done: Math.min(done, jobs.length),
+          total: jobs.length,
+        });
+      }
+
+      const finRes = await fetch('/api/aeo/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'finalize',
+          projectId: project.id,
+          runId: activeRun.id,
+        }),
+      });
+      if (!finRes.ok) {
+        const finData = await finRes.json().catch(() => ({}));
+        throw new Error(finData.error || 'Ошибка финализации');
+      }
+
+      await loadDashboard(project.id, activeRun.id);
+      showToast(`Повторно обработано ${jobs.length} упавших проверок`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка повтора');
+    } finally {
+      setRunningCheck(false);
+      setRunProgress(null);
+    }
+  };
 
   const handleAddPrompt = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -869,18 +937,32 @@ export default function AeoPage() {
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
                     {results.some((r) => Boolean(r.error)) && (
-                      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-1">
-                        <div className="font-bold flex items-center gap-2">
-                          <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
-                          <span>
-                            В этом прогоне ошибки:{' '}
-                            {results.filter((r) => Boolean(r.error)).length} из{' '}
-                            {results.length} проверок не выполнились
-                          </span>
+                      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-bold flex items-center gap-2">
+                            <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
+                            <span>
+                              В этом прогоне ошибки:{' '}
+                              {results.filter((r) => Boolean(r.error)).length} из{' '}
+                              {results.length} проверок не выполнились
+                            </span>
+                          </div>
+                          <div className="font-mono text-[11px] text-rose-700 pl-6 break-all">
+                            {results.find((r) => Boolean(r.error))?.error}
+                          </div>
                         </div>
-                        <div className="font-mono text-[11px] text-rose-700 pl-6 break-all">
-                          {results.find((r) => Boolean(r.error))?.error}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRetryFailed}
+                          disabled={runningCheck}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer flex-shrink-0"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${runningCheck ? 'animate-spin' : ''}`}
+                          />
+                          Дособрать упавшие (
+                          {results.filter((r) => Boolean(r.error)).length})
+                        </button>
                       </div>
                     )}
                     {!metrics ? (

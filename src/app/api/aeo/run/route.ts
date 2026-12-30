@@ -13,20 +13,30 @@ import {
 export const maxDuration = 300;
 
 interface BatchJobInput {
-  promptId: string;
+  promptId: string | null;
   promptText: string;
   engineId: AeoEngineId;
+  existingResultId?: string;
 }
 
 async function runSingleCheck(params: {
   runId: string;
   project: AeoProject;
-  promptId: string;
+  promptId: string | null;
   promptText: string;
   engineId: AeoEngineId;
+  existingResultId?: string;
   modelOverride?: string;
 }): Promise<{ result: AeoResult; costUsd: number }> {
-  const { runId, project, promptId, promptText, engineId, modelOverride } = params;
+  const {
+    runId,
+    project,
+    promptId,
+    promptText,
+    engineId,
+    existingResultId,
+    modelOverride,
+  } = params;
   try {
     const queryRes = await queryAnswerEngine(engineId, promptText, {
       language: project.language,
@@ -68,13 +78,16 @@ async function runSingleCheck(params: {
       error: null,
     };
 
-    const { data: inserted } = await supabase
-      .from('aeo_results')
-      .insert(row)
-      .select()
-      .single();
+    const { data: saved } = existingResultId
+      ? await supabase
+          .from('aeo_results')
+          .update(row)
+          .eq('id', existingResultId)
+          .select()
+          .single()
+      : await supabase.from('aeo_results').insert(row).select().single();
 
-    return { result: (inserted || row) as AeoResult, costUsd: itemCost };
+    return { result: (saved || row) as AeoResult, costUsd: itemCost };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Unknown error';
     const row = {
@@ -99,13 +112,16 @@ async function runSingleCheck(params: {
       error: errMsg,
     };
 
-    const { data: inserted } = await supabase
-      .from('aeo_results')
-      .insert(row)
-      .select()
-      .single();
+    const { data: saved } = existingResultId
+      ? await supabase
+          .from('aeo_results')
+          .update(row)
+          .eq('id', existingResultId)
+          .select()
+          .single()
+      : await supabase.from('aeo_results').insert(row).select().single();
 
-    return { result: (inserted || row) as AeoResult, costUsd: 0 };
+    return { result: (saved || row) as AeoResult, costUsd: 0 };
   }
 }
 
@@ -231,7 +247,6 @@ export async function POST(req: NextRequest) {
     }
     const project = projectData as AeoProject;
 
-    // Run all jobs in this batch concurrently (batch size is controlled by client, e.g. 9)
     const outcomes = await Promise.all(
       jobs.map((job) =>
         runSingleCheck({
@@ -240,6 +255,7 @@ export async function POST(req: NextRequest) {
           promptId: job.promptId,
           promptText: job.promptText,
           engineId: job.engineId,
+          existingResultId: job.existingResultId,
           modelOverride: body.modelOverrides?.[job.engineId],
         })
       )
