@@ -69,7 +69,12 @@ export default function AeoPage() {
     'gemini',
   ]);
   const [runningCheck, setRunningCheck] = useState(false);
-  const [runProgress, setRunProgress] = useState<{ done: number; total: number } | null>(null);
+  const [runMode, setRunMode] = useState<'full' | 'retry' | null>(null);
+  const [runProgress, setRunProgress] = useState<{
+    done: number;
+    total: number;
+    errors?: number;
+  } | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -279,6 +284,7 @@ export default function AeoPage() {
   const handleRunCheck = async () => {
     if (!project || prompts.length === 0) return;
     setRunningCheck(true);
+    setRunMode('full');
     setRunProgress(null);
     setError(null);
     try {
@@ -351,6 +357,7 @@ export default function AeoPage() {
       setError(err instanceof Error ? err.message : 'Ошибка запуска проверки');
     } finally {
       setRunningCheck(false);
+      setRunMode(null);
       setRunProgress(null);
     }
   };
@@ -370,7 +377,8 @@ export default function AeoPage() {
     if (failedResults.length === 0) return;
 
     setRunningCheck(true);
-    setRunProgress({ done: 0, total: failedResults.length });
+    setRunMode('retry');
+    setRunProgress({ done: 0, total: failedResults.length, errors: 0 });
     setError(null);
 
     try {
@@ -381,9 +389,10 @@ export default function AeoPage() {
         existingResultId: r.id,
       }));
 
-      // Smaller batch (3) when retrying rate-limited checks
-      const BATCH_SIZE = 3;
+      // Batch of 2 + pacing so new-account 20 RPM limit is respected without re-triggering 429
+      const BATCH_SIZE = 2;
       let done = 0;
+      let batchErrorsTotal = 0;
       for (let i = 0; i < jobs.length; i += BATCH_SIZE) {
         const chunk = jobs.slice(i, i + BATCH_SIZE);
         const batchRes = await fetch('/api/aeo/run', {
@@ -402,10 +411,17 @@ export default function AeoPage() {
           throw new Error(batchData.error || 'Ошибка повтора батча');
         }
         done += batchData.completedInBatch || chunk.length;
+        batchErrorsTotal += batchData.errorsInBatch || 0;
         setRunProgress({
           done: Math.min(done, jobs.length),
           total: jobs.length,
+          errors: batchErrorsTotal,
         });
+
+        if (i + BATCH_SIZE < jobs.length) {
+          const waitMs = (batchData.errorsInBatch || 0) > 0 ? 6000 : 2500;
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+        }
       }
 
       const finRes = await fetch('/api/aeo/run', {
@@ -423,11 +439,14 @@ export default function AeoPage() {
       }
 
       await loadDashboard(project.id, activeRun.id);
-      showToast(`Повторно обработано ${jobs.length} упавших проверок`);
+      showToast(
+        `Повтор завершён: успешно ${jobs.length - batchErrorsTotal} из ${jobs.length}`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка повтора');
     } finally {
       setRunningCheck(false);
+      setRunMode(null);
       setRunProgress(null);
     }
   };
@@ -937,32 +956,69 @@ export default function AeoPage() {
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
                     {results.some((r) => Boolean(r.error)) && (
-                      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="font-bold flex items-center gap-2">
-                            <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
-                            <span>
-                              В этом прогоне ошибки:{' '}
-                              {results.filter((r) => Boolean(r.error)).length} из{' '}
-                              {results.length} проверок не выполнились
-                            </span>
+                      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <div className="font-bold flex items-center gap-2">
+                              <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
+                              <span>
+                                В этом прогоне ошибки:{' '}
+                                {results.filter((r) => Boolean(r.error)).length} из{' '}
+                                {results.length} проверок не выполнились
+                              </span>
+                            </div>
+                            <div className="font-mono text-[11px] text-rose-700 pl-6 break-all">
+                              {results.find((r) => Boolean(r.error))?.error}
+                            </div>
                           </div>
-                          <div className="font-mono text-[11px] text-rose-700 pl-6 break-all">
-                            {results.find((r) => Boolean(r.error))?.error}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={handleRetryFailed}
+                            disabled={runningCheck}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer flex-shrink-0"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                runningCheck && runMode === 'retry' ? 'animate-spin' : ''
+                              }`}
+                            />
+                            {runningCheck && runMode === 'retry' && runProgress
+                              ? `Дособираем ${runProgress.done}/${runProgress.total} (${Math.round(
+                                  (runProgress.done / Math.max(1, runProgress.total)) * 100
+                                )}%) • ${elapsedSec}s`
+                              : `Дособрать упавшие (${
+                                  results.filter((r) => Boolean(r.error)).length
+                                })`}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleRetryFailed}
-                          disabled={runningCheck}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer flex-shrink-0"
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 ${runningCheck ? 'animate-spin' : ''}`}
-                          />
-                          Дособрать упавшие (
-                          {results.filter((r) => Boolean(r.error)).length})
-                        </button>
+
+                        {runningCheck && runMode === 'retry' && runProgress && (
+                          <div className="space-y-1.5 pl-6">
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-rose-200/80">
+                              <div
+                                className="h-full rounded-full bg-rose-600 transition-all duration-300"
+                                style={{
+                                  width: `${Math.max(
+                                    3,
+                                    Math.round(
+                                      (runProgress.done /
+                                        Math.max(1, runProgress.total)) *
+                                        100
+                                    )
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] font-semibold text-rose-700">
+                              <span>
+                                Обработано: {runProgress.done} из {runProgress.total} (успешно:{' '}
+                                {runProgress.done - (runProgress.errors || 0)}, повторных ошибок:{' '}
+                                {runProgress.errors || 0})
+                              </span>
+                              <span>{elapsedSec}s</span>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                     {!metrics ? (
