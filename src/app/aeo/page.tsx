@@ -210,25 +210,55 @@ export default function AeoPage() {
     }
   };
 
+  const parsedPromptLines = useMemo(
+    () =>
+      newPromptText
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
+        .filter((line) => line.length > 0),
+    [newPromptText]
+  );
+
   const handleAddPrompt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!project || !newPromptText.trim()) return;
+    if (!project || parsedPromptLines.length === 0) return;
     setAddingPrompt(true);
     setError(null);
     try {
+      const topic = newPromptTopic.trim() || 'General';
+      const isBulk = parsedPromptLines.length > 1;
       const res = await fetch('/api/aeo/prompts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: project.id,
-          prompt_text: newPromptText.trim(),
-          topic: newPromptTopic.trim() || 'General',
-        }),
+        body: JSON.stringify(
+          isBulk
+            ? {
+                projectId: project.id,
+                action: 'bulk',
+                prompts: parsedPromptLines.map((prompt_text) => ({
+                  prompt_text,
+                  topic,
+                })),
+              }
+            : {
+                projectId: project.id,
+                prompt_text: parsedPromptLines[0],
+                topic,
+              }
+        ),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Не удалось добавить промпт');
-      setPrompts((prev) => [data.prompt, ...prev]);
+      const created: AeoPrompt[] = isBulk
+        ? data.prompts || []
+        : data.prompt
+        ? [data.prompt]
+        : [];
+      setPrompts((prev) => [...created, ...prev]);
       setNewPromptText('');
+      if (created.length > 1) {
+        showToast(`Добавлено ${created.length} промптов`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка добавления промпта');
     } finally {
@@ -959,47 +989,62 @@ export default function AeoPage() {
                     <div className="rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs space-y-3">
                       <form
                         onSubmit={handleAddPrompt}
-                        className="flex flex-col sm:flex-row gap-2.5"
+                        className="flex flex-col gap-2.5"
                       >
-                        <input
-                          type="text"
+                        <textarea
+                          rows={3}
                           value={newPromptText}
                           onChange={(e) => setNewPromptText(e.target.value)}
-                          placeholder="Введи запрос покупателя, например: What is the best AI voice agent for insurance agencies?"
-                          className="flex-1 rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none"
+                          placeholder={
+                            'Вставь один или сразу список промптов — каждый с новой строки:\nWhat is the best AI voice agent for insurance agencies?\nTop AI receptionists for independent insurance agents\nInsurvoice alternatives'
+                          }
+                          className="w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none resize-y"
                         />
-                        <input
-                          type="text"
-                          value={newPromptTopic}
-                          onChange={(e) => setNewPromptTopic(e.target.value)}
-                          placeholder="Кластер / тема"
-                          className="w-full sm:w-40 rounded-xl border border-zinc-200 px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={addingPrompt || !newPromptText.trim()}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-                        >
-                          {addingPrompt ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Plus className="h-3.5 w-3.5" />
-                          )}
-                          Добавить
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleGeneratePrompts}
-                          disabled={generatingPrompts}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-                        >
-                          {generatingPrompts ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="h-3.5 w-3.5" />
-                          )}
-                          AI-генератор (8 шт.)
-                        </button>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={newPromptTopic}
+                              onChange={(e) => setNewPromptTopic(e.target.value)}
+                              placeholder="Кластер / тема"
+                              className="w-full sm:w-48 rounded-xl border border-zinc-200 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                            <span className="text-[11px] text-zinc-400">
+                              {parsedPromptLines.length > 0
+                                ? `Найдено строк: ${parsedPromptLines.length}`
+                                : 'Каждый промпт с новой строки'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={addingPrompt || parsedPromptLines.length === 0}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                            >
+                              {addingPrompt ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5" />
+                              )}
+                              {parsedPromptLines.length > 1
+                                ? `Добавить (${parsedPromptLines.length})`
+                                : 'Добавить'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleGeneratePrompts}
+                              disabled={generatingPrompts}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              {generatingPrompts ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5" />
+                              )}
+                              AI-генератор (8 шт.)
+                            </button>
+                          </div>
+                        </div>
                       </form>
                     </div>
 
