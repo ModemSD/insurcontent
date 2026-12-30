@@ -20,6 +20,8 @@ import {
   MessageSquare,
   TrendingUp,
   Save,
+  RefreshCw,
+  Cpu,
 } from 'lucide-react';
 import {
   AEO_ENGINE_LIST,
@@ -27,6 +29,8 @@ import {
   AEO_LOCATIONS,
   AeoCompetitor,
   AeoEngineId,
+  AeoModelOption,
+  AeoModelOverrides,
   AeoProject,
   AeoPrompt,
   AeoResult,
@@ -83,6 +87,23 @@ export default function AeoPage() {
   const [editLocation, setEditLocation] = useState('US');
   const [editCompetitors, setEditCompetitors] = useState<AeoCompetitor[]>([]);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Live OpenRouter models selector
+  const [modelsByEngine, setModelsByEngine] = useState<
+    Record<AeoEngineId, AeoModelOption[]>
+  >({
+    chatgpt: [],
+    perplexity: [],
+    gemini: [],
+    claude: [],
+  });
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [engineModels, setEngineModels] = useState<AeoModelOverrides>({
+    chatgpt: AEO_ENGINES.chatgpt.modelSlug,
+    perplexity: AEO_ENGINES.perplexity.modelSlug,
+    gemini: AEO_ENGINES.gemini.modelSlug,
+    claude: AEO_ENGINES.claude.modelSlug,
+  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -156,9 +177,74 @@ export default function AeoPage() {
     }
   }, []);
 
+  const loadModelsCatalog = useCallback(async () => {
+    setLoadingModels(true);
+    try {
+      const res = await fetch('/api/aeo/models');
+      const data = await res.json();
+      if (res.ok && data.modelsByEngine) {
+        setModelsByEngine(data.modelsByEngine);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingModels(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadProjects();
-  }, [loadProjects]);
+    loadModelsCatalog();
+    try {
+      const saved = localStorage.getItem('aeo_engine_models_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as AeoModelOverrides;
+        setEngineModels((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // ignore
+    }
+  }, [loadProjects, loadModelsCatalog]);
+
+  const updateEngineModel = (engineId: AeoEngineId, modelId: string) => {
+    setEngineModels((prev) => {
+      const next = { ...prev, [engineId]: modelId };
+      try {
+        localStorage.setItem('aeo_engine_models_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const applyModelPreset = (preset: 'fast' | 'flagship') => {
+    const next: AeoModelOverrides =
+      preset === 'fast'
+        ? {
+            chatgpt: 'openai/gpt-6-luna-pro',
+            perplexity: 'perplexity/sonar',
+            gemini: 'google/gemini-helium',
+            claude: 'anthropic/claude-haiku-5.5',
+          }
+        : {
+            chatgpt: 'openai/gpt-6.3-astra',
+            perplexity: 'perplexity/sonar-pro-search',
+            gemini: 'google/gemini-4-neon',
+            claude: 'anthropic/claude-sonnet-5.6',
+          };
+    setEngineModels(next);
+    try {
+      localStorage.setItem('aeo_engine_models_v1', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    showToast(
+      preset === 'fast'
+        ? 'Применён пресет: Быстрые / Эконом'
+        : 'Применён пресет: Флагманы (топ-модели)'
+    );
+  };
 
   useEffect(() => {
     if (activeProjectId) {
@@ -195,6 +281,7 @@ export default function AeoPage() {
         body: JSON.stringify({
           projectId: project.id,
           engines: selectedEngines,
+          modelOverrides: engineModels,
         }),
       });
       const data = await res.json();
@@ -534,11 +621,12 @@ export default function AeoPage() {
                 </span>
                 {AEO_ENGINE_LIST.map((eng) => {
                   const active = selectedEngines.includes(eng.id);
+                  const currentSlug = engineModels[eng.id] || eng.modelSlug;
                   return (
                     <button
                       key={eng.id}
                       onClick={() => toggleEngine(eng.id)}
-                      title={eng.description}
+                      title={`Модель: ${currentSlug}`}
                       className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                         active
                           ? eng.accentClass
@@ -550,7 +638,10 @@ export default function AeoPage() {
                           active ? 'bg-current' : 'bg-zinc-300'
                         }`}
                       />
-                      {eng.label}
+                      <span>{eng.label}</span>
+                      <span className="text-[10px] font-mono opacity-65 hidden sm:inline">
+                        {currentSlug.split('/')[1]}
+                      </span>
                     </button>
                   );
                 })}
@@ -652,6 +743,21 @@ export default function AeoPage() {
                 {/* TAB 1: OVERVIEW */}
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
+                    {results.some((r) => Boolean(r.error)) && (
+                      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-1">
+                        <div className="font-bold flex items-center gap-2">
+                          <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
+                          <span>
+                            В этом прогоне ошибки:{' '}
+                            {results.filter((r) => Boolean(r.error)).length} из{' '}
+                            {results.length} проверок не выполнились
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-rose-700 pl-6 break-all">
+                          {results.find((r) => Boolean(r.error))?.error}
+                        </div>
+                      </div>
+                    )}
                     {!metrics ? (
                       <div className="rounded-2xl border border-zinc-200/80 bg-white p-10 text-center space-y-3">
                         <p className="text-sm font-bold text-zinc-800">
@@ -1322,10 +1428,11 @@ export default function AeoPage() {
 
                 {/* TAB 5: SETTINGS */}
                 {activeTab === 'settings' && (
-                  <form
-                    onSubmit={handleSaveSettings}
-                    className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-xs space-y-5 max-w-2xl"
-                  >
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                    <form
+                      onSubmit={handleSaveSettings}
+                      className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-xs space-y-5"
+                    >
                     <div>
                       <h2 className="text-sm font-bold text-zinc-900">
                         Настройки проекта «{project.brand_name}»
@@ -1506,6 +1613,95 @@ export default function AeoPage() {
                       </button>
                     </div>
                   </form>
+
+                  {/* Live OpenRouter Models Selector */}
+                  <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-xs space-y-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                          <Cpu className="h-4 w-4 text-indigo-600" />
+                          Модели OpenRouter (живой список)
+                        </h2>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Список подтягивается напрямую из OpenRouter API — новые модели появляются автоматически
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={loadModelsCatalog}
+                        disabled={loadingModels}
+                        className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 px-2.5 py-1.5 text-[11px] font-bold text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                        title="Обновить список моделей"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`}
+                        />
+                        Обновить
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => applyModelPreset('fast')}
+                        className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        ⚡ Пресет: Быстрые / Эконом
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyModelPreset('flagship')}
+                        className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        🚀 Пресет: Флагманы (GPT-6.3, Neon, Sonnet, Sonar Pro)
+                      </button>
+                    </div>
+
+                    <div className="space-y-3.5">
+                      {AEO_ENGINE_LIST.map((eng) => {
+                        const options = modelsByEngine[eng.id] || [];
+                        const selectedSlug = engineModels[eng.id] || eng.modelSlug;
+                        const hasSelectedInList = options.some(
+                          (o) => o.id === selectedSlug
+                        );
+
+                        return (
+                          <div key={eng.id} className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-bold text-zinc-700">
+                                {eng.label} ({eng.provider})
+                              </label>
+                              <span className="font-mono text-[10px] text-zinc-400">
+                                {selectedSlug}
+                              </span>
+                            </div>
+                            <select
+                              value={selectedSlug}
+                              onChange={(e) =>
+                                updateEngineModel(eng.id, e.target.value)
+                              }
+                              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-900 focus:border-indigo-500 focus:outline-none"
+                            >
+                              {!hasSelectedInList && (
+                                <option value={selectedSlug}>{selectedSlug}</option>
+                              )}
+                              {options.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.id} — ${opt.promptPricePerM} / $
+                                  {opt.completionPricePerM} за 1M
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Выбор моделей сохраняется автоматически и сразу используется при нажатии «Запустить проверку».
+                    </p>
+                  </div>
+                </div>
                 )}
               </>
             )}

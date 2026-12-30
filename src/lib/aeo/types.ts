@@ -5,7 +5,7 @@ export interface AeoEngineConfig {
   label: string;
   provider: string;
   modelSlug: string;
-  webSearchMode: 'native' | 'auto' | 'builtin';
+  webSearchMode: 'native' | 'default' | 'builtin';
   accentClass: string;
   description: string;
 }
@@ -15,10 +15,10 @@ export const AEO_ENGINES: Record<AeoEngineId, AeoEngineConfig> = {
     id: 'chatgpt',
     label: 'ChatGPT',
     provider: 'OpenAI',
-    modelSlug: 'openai/gpt-4o-mini',
-    webSearchMode: 'auto',
+    modelSlug: 'openai/gpt-6-luna-pro',
+    webSearchMode: 'default',
     accentClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    description: 'OpenAI GPT-4o-mini с веб-поиском',
+    description: 'OpenAI GPT-6 Luna Pro с веб-поиском',
   },
   perplexity: {
     id: 'perplexity',
@@ -33,23 +33,32 @@ export const AEO_ENGINES: Record<AeoEngineId, AeoEngineConfig> = {
     id: 'gemini',
     label: 'Gemini',
     provider: 'Google',
-    modelSlug: 'google/gemini-2.5-flash',
+    modelSlug: 'google/gemini-helium',
     webSearchMode: 'native',
     accentClass: 'bg-blue-50 text-blue-700 border-blue-200',
-    description: 'Google Gemini 2.5 Flash + Google Search Grounding',
+    description: 'Google Gemini + Google Search Grounding',
   },
   claude: {
     id: 'claude',
     label: 'Claude',
     provider: 'Anthropic',
-    modelSlug: 'anthropic/claude-3.5-haiku',
-    webSearchMode: 'auto',
+    modelSlug: 'anthropic/claude-haiku-5.5',
+    webSearchMode: 'default',
     accentClass: 'bg-amber-50 text-amber-700 border-amber-200',
-    description: 'Anthropic Claude 3.5 Haiku с веб-поиском',
+    description: 'Anthropic Claude Haiku 5.5 с веб-поиском',
   },
 };
 
 export const AEO_ENGINE_LIST: AeoEngineConfig[] = Object.values(AEO_ENGINES);
+
+export interface AeoModelOption {
+  id: string;
+  name: string;
+  promptPricePerM: number;
+  completionPricePerM: number;
+}
+
+export type AeoModelOverrides = Partial<Record<AeoEngineId, string>>;
 
 export interface AeoLocationOption {
   code: string;

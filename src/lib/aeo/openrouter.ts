@@ -8,7 +8,7 @@ import {
 } from './types';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const EVALUATOR_MODEL = 'openai/gpt-4o-mini';
+const EVALUATOR_MODEL = 'openai/gpt-6-luna-pro';
 
 function getOpenRouterApiKey(): string {
   const key = process.env.OPENROUTER_API_KEY?.trim();
@@ -127,10 +127,11 @@ export interface EngineQueryResult {
 export async function queryAnswerEngine(
   engineId: AeoEngineId,
   promptText: string,
-  options?: { language?: string; location?: string }
+  options?: { language?: string; location?: string; modelOverride?: string }
 ): Promise<EngineQueryResult> {
   const apiKey = getOpenRouterApiKey();
   const engine = AEO_ENGINES[engineId];
+  const activeModelSlug = options?.modelOverride?.trim() || engine.modelSlug;
   const startedAt = Date.now();
 
   const locationCode = (options?.location || 'US').toUpperCase();
@@ -147,7 +148,7 @@ export async function queryAnswerEngine(
       : `Answer naturally as an AI search assistant. Recommend specific companies/products with brief reasoning and sources.${geoHint}`;
 
   const payload: Record<string, unknown> = {
-    model: engine.modelSlug,
+    model: activeModelSlug,
     messages: [
       { role: 'system', content: langHint },
       { role: 'user', content: promptText },
@@ -158,8 +159,8 @@ export async function queryAnswerEngine(
 
   if (engine.webSearchMode === 'native') {
     payload.plugins = [{ id: 'web', engine: 'native', max_results: 5 }];
-  } else if (engine.webSearchMode === 'auto') {
-    payload.plugins = [{ id: 'web', engine: 'auto', max_results: 5 }];
+  } else if (engine.webSearchMode === 'default') {
+    payload.plugins = [{ id: 'web', max_results: 5 }];
   }
 
   if (locationCode && locationCode !== 'GLOBAL' && locationCode.length === 2) {
@@ -204,7 +205,7 @@ export async function queryAnswerEngine(
   return {
     rawAnswer,
     citations,
-    modelSlug: typeof data.model === 'string' ? data.model : engine.modelSlug,
+    modelSlug: typeof data.model === 'string' ? data.model : activeModelSlug,
     costUsd,
     latencyMs,
   };

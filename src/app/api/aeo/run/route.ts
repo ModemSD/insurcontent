@@ -32,10 +32,21 @@ async function runWithConcurrency<T>(
 }
 
 export async function POST(req: NextRequest) {
+  if (!process.env.OPENROUTER_API_KEY?.trim()) {
+    return NextResponse.json(
+      {
+        error:
+          'OPENROUTER_API_KEY не найден на сервере. Добавьте OPENROUTER_API_KEY в Vercel → Settings → Environment Variables (и сделайте Redeploy) или перезапустите локальный dev-сервер.',
+      },
+      { status: 500 }
+    );
+  }
+
   let body: {
     projectId?: string;
     engines?: AeoEngineId[];
     promptIds?: string[];
+    modelOverrides?: Partial<Record<AeoEngineId, string>>;
   };
 
   try {
@@ -140,6 +151,7 @@ export async function POST(req: NextRequest) {
         const queryRes = await queryAnswerEngine(engineId, prompt.prompt_text, {
           language: project.language,
           location: project.location,
+          modelOverride: body.modelOverrides?.[engineId],
         });
 
         const evalRes = await evaluateAnswer({
