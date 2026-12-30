@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { 
-  Inbox, CheckSquare, ChevronLeft, ChevronRight, SendHorizontal, BarChart3, LogOut, Calendar, Instagram, MapPin, PhoneCall, Headphones, Link2, TrendingUp
+  Inbox, CheckSquare, ChevronLeft, ChevronRight, SendHorizontal, BarChart3, LogOut, Calendar, Instagram, MapPin, PhoneCall, Headphones, Link2, TrendingUp, Radar
 } from 'lucide-react';
 import { logoutAction } from '@/app/actions';
 
@@ -73,6 +73,11 @@ export default function Sidebar({ collapsed, setCollapsed, onNavigateStart }: Si
       name: 'HubSpot Patterns',
       href: '/hubspot',
       icon: TrendingUp,
+    },
+    {
+      name: 'AEO Visibility',
+      href: '/aeo',
+      icon: Radar,
     },
     {
       name: 'Short Links',
